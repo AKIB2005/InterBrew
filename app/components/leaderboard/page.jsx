@@ -42,18 +42,11 @@ export default function Leaderboard() {
           return;
         }
 
-        // Query based on your specific schema: total_score and xp
-        // We also fetch user metadata from the auth table via the foreign key
+        // Query only the public, privacy-reviewed leaderboard view.
         let query = supabase
-          .from("leaderboard")
-          .select(`
-            *,
-            user:user_id ( 
-              email, 
-              raw_user_meta_data 
-            )
-          `)
-          .order("total_score", { ascending: false });
+          .from("leaderboard_view")
+          .select("id, user_name, score, challenges, accuracy")
+          .order("score", { ascending: false });
 
         // Filter by month if selected
         if (selectedMonth !== "All") {
@@ -75,10 +68,10 @@ export default function Leaderboard() {
           const transformedData = data.map((entry, index) => ({
             id: entry.id,
             rank: index + 1,
-            user_name: entry.user?.raw_user_meta_data?.full_name || entry.user?.email || "Anonymous User",
+            user_name: entry.user_name || "Anonymous User",
             company: "Independent", // Placeholder since company table is gone
-            score: entry.total_score || entry.xp || 0,
-            challenges: entry.challenges_completed || 0,
+            score: entry.score || 0,
+            challenges: entry.challenges || 0,
             accuracy: entry.accuracy || 0,
           }));
 
