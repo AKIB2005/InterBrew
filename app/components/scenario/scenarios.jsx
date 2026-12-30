@@ -1,6 +1,7 @@
 "use client";
 import { useState, useMemo, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import { normalizeDifficulty, selectScenario } from "@/lib/adaptiveScenario";
 import "./scenarios.css";
 
 const difficultyColors = {
@@ -28,6 +29,10 @@ export default function Scenarios({ onSelect, selected }) {
   const [scenarios, setScenarios] = useState([]);
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState(null);
+  const [adaptiveEnabled, setAdaptiveEnabled] = useState(true);
+  const [fixedLevel, setFixedLevel] = useState("Medium");
+  const [mastery, setMastery] = useState([]);
+  const [attempts, setAttempts] = useState([]);
 
   // Get current user
   useEffect(() => {
@@ -47,6 +52,25 @@ export default function Scenarios({ onSelect, selected }) {
     }
     getUser();
   }, []);
+
+  useEffect(() => {
+    if (!supabase || !userId || userId === "__none__") return;
+    async function loadAdaptiveState() {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const session = sessionData.session;
+      if (!session) return;
+      const response = await fetch("/api/scenario-adaptive", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (!response.ok) return;
+      const body = await response.json();
+      setAdaptiveEnabled(body.settings?.enabled !== false);
+      setFixedLevel(normalizeDifficulty(body.settings?.fixed_level));
+      setMastery(body.mastery ?? []);
+      setAttempts(body.attempts ?? []);
+    }
+    void loadAdaptiveState();
+  }, [userId]);
 
   // Fetch scenarios + compute completion % from user_module_progress
   useEffect(() => {
@@ -124,27 +148,36 @@ export default function Scenarios({ onSelect, selected }) {
     fetchScenarios();
   }, [userId]);
 
-  const ordered = useMemo(() => {
+  const shuffled = useMemo(() => {
     const inProgress = scenarios
       .filter((s) => s.progress > 0 && s.progress < 100)
       .sort((a, b) => b.progress - a.progress);
     const completed = scenarios.filter((s) => s.progress === 100);
     const notStarted = scenarios.filter((s) => s.progress === 0);
-    return [...inProgress, ...notStarted, ...completed];
-  }, [scenarios]);
+    let ordered = [...inProgress, ...notStarted, ...completed];
 
-  const [shuffled, setShuffled] = useState(ordered);
-
-  useEffect(() => {
-    const inProgress = scenarios
-      .filter((s) => s.progress > 0 && s.progress < 100)
-      .sort((a, b) => b.progress - a.progress);
-    const completed = scenarios.filter((s) => s.progress === 100);
-    const notStarted = [...scenarios.filter((s) => s.progress === 0)].sort(
-      () => Math.random() - 0.5,
-    );
-    setShuffled([...inProgress, ...notStarted, ...completed]);
-  }, [scenarios]);
+    if (adaptiveEnabled) {
+      const category = String(mastery[0]?.category || "");
+      const target = mastery[0]?.difficulty || fixedLevel;
+      const selected = selectScenario(ordered.map((item) => ({
+        ...item,
+        category: String(item.id),
+      })), {
+        category,
+        targetDifficulty: target,
+        recentIds: attempts.map((attempt) => attempt.scenario_id).filter(Boolean),
+      });
+      if (selected) ordered = [selected, ...ordered.filter((item) => item.id !== selected.id)];
+    } else {
+      const exact = ordered.filter((item) =>
+        normalizeDifficulty(item.difficulty) === fixedLevel,
+      );
+      ordered = [...exact, ...ordered.filter((item) =>
+        normalizeDifficulty(item.difficulty) !== fixedLevel,
+      )];
+    }
+    return ordered;
+  }, [scenarios, adaptiveEnabled, fixedLevel, mastery, attempts]);
   const visible = shuffled
     .filter(
       (s) =>
@@ -152,10 +185,57 @@ export default function Scenarios({ onSelect, selected }) {
     )
     .filter((s) => !completedOnly || s.progress === 100);
 
+  async function saveAdaptiveSettings(enabled, level) {
+    setAdaptiveEnabled(enabled);
+    setFixedLevel(normalizeDifficulty(level));
+    if (!supabase) return;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const session = sessionData.session;
+    if (!session) return;
+    await fetch("/api/scenario-adaptive", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        enabled,
+        fixedLevel: normalizeDifficulty(level),
+      }),
+    });
+  }
+
   return (
     <div className="h-full flex flex-col">
       <div className="flex items-center justify-between mb-5">
-        <h2 className="text-base font-semibold text-white">Scenarios</h2>
+        <div>
+          <h2 className="text-base font-semibold text-white">Scenarios</h2>
+          <div className="mt-1 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => saveAdaptiveSettings(!adaptiveEnabled, fixedLevel)}
+              className={`rounded-full border px-2 py-1 text-[10px] ${
+                adaptiveEnabled
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-white/10 bg-white/5 text-zinc-500"
+              }`}
+            >
+              Adaptive: {adaptiveEnabled ? "On" : "Off"}
+            </button>
+            {!adaptiveEnabled && (
+              <select
+                value={fixedLevel}
+                onChange={(event) => saveAdaptiveSettings(false, event.target.value)}
+                className="rounded border border-white/10 bg-black/30 px-2 py-1 text-[10px] text-zinc-300"
+                aria-label="Fixed scenario difficulty"
+              >
+                {["Easy", "Medium", "Hard"].map((level) => (
+                  <option key={level} value={level}>{level}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        </div>
         <div className="flex items-center gap-1">
           {["Easy", "Medium", "Hard"].map((d) => (
             <button

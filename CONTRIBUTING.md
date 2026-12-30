@@ -112,6 +112,7 @@ Do not use the service-role key in browser code. Supabase client requests made w
    19. `scripts/add_content_display_columns.sql`
    20. `scripts/create_study_plans.sql`
    21. `scripts/create_performance_analytics.sql`
+   22. `scripts/create_adaptive_scenario_tables.sql`
 
    The first four schema scripts create the application tables that were previously referenced by the codebase but had no repository schema script. The remaining scripts apply existing incremental migrations and policies. `scripts/add_content_display_columns.sql` adds the lesson and challenge columns that the lesson view and challenge pages read (`lessons.explanation`, deadlock `resource_graph`/`explanation`, scheduling `algorithm_type`/`description`/`explanation`, memory `level_name`/`strategy_type`). These scripts create the tables and columns required by the current application, but they do not seed learning content, collection content, challenge rows, or badges. Use the seed scripts below for local sample data.
    `scripts/create_dashboard_table.sql` also enables row-level security and restricts dashboard reads, inserts, and updates to the signed-in user's row. Existing projects should rerun this script to apply the policies.
@@ -177,6 +178,7 @@ Available npm scripts:
 | `npm run start` | Serve a completed production build |
 | `npm run seed:sample` | Insert missing sample scenarios and challenge levels into a development project (needs `ALLOW_DEV_SEED=true`) |
 | `npm run test:rls` | Run the profile and dashboard RLS integration tests against a development Supabase project |
+| `npm run test:adaptive` | Run adaptive scenario difficulty, selection, and mastery unit tests |
 | `npm run test:analytics` | Run performance analytics aggregation, filtering, benchmark, and CSV unit tests |
 | `npm run test:study-plan` | Run deterministic personalized study-plan unit tests |
 

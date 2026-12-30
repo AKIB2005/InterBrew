@@ -11,6 +11,7 @@
     "seed:sample": "node scripts/seed_sample_content.js",
     "test:rls": "node --test tests/rls/profile-dashboard-rls.test.mjs",
     "test:analytics": "node --test tests/performance-analytics.test.mjs",
+    "test:adaptive": "node --test tests/adaptive-scenario.test.mjs",
     "test:study-plan": "node --test tests/study-plan.test.mjs"
   },
   "dependencies": {
