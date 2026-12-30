@@ -24,10 +24,10 @@ export default function Leaderboard() {
         setLoading(true);
         if (!supabase) return;
 
-        // 1. Fetch raw data - include 'id' (PK) to ensure unique React keys
+        // Use the public, privacy-reviewed leaderboard view.
         let lbQuery = supabase
-          .from("leaderboard")
-          .select("id, user_id, xp, total_score, challenges_completed, accuracy, month, year, streaks")
+          .from("leaderboard_view")
+          .select("id, user_name, xp, score, challenges, accuracy, month, year, streaks")
           .order("xp", { ascending: false });
 
         if (selectedMonth !== "All") lbQuery = lbQuery.eq("month", parseInt(selectedMonth));
@@ -37,28 +37,15 @@ export default function Leaderboard() {
         if (lbError) throw lbError;
 
         if (lbData && lbData.length > 0) {
-          // 2. Fetch profiles for display names
-          const userIds = lbData.map(entry => entry.user_id);
-          const { data: profData, error: profError } = await supabase
-            .from("profiles")
-            .select("id, full_name, email")
-            .in("id", userIds);
-
-          if (profError) throw profError;
-
-          // 3. Merge data and generate Ranks
-          const mergedData = lbData.map((entry, index) => {
-            const profile = profData?.find(p => p.id === entry.user_id);
-            return {
-              recordId: entry.id, // Using the table's primary key for unique identity
-              rank: index + 1,
-              user_name: profile?.full_name || profile?.email?.split('@')[0] || "Anonymous Architect",
-              xp: entry.xp || 0,
-              challenges: entry.challenges_completed || 0,
-              accuracy: entry.accuracy || 0,
-              streak: entry.streaks || 0,
-            };
-          });
+          const mergedData = lbData.map((entry, index) => ({
+            recordId: entry.id,
+            rank: index + 1,
+            user_name: entry.user_name || "Anonymous Architect",
+            xp: entry.xp || 0,
+            challenges: entry.challenges || 0,
+            accuracy: entry.accuracy || 0,
+            streak: entry.streaks || 0,
+          }));
 
           setLeaderboard(mergedData);
         } else {

@@ -115,6 +115,24 @@ async function seedRows(user, counterValue) {
       throw new Error(`could not seed ${table} for ${user.label}: ${describeError(error)} (${tableHint(table)})`);
     }
   }
+
+}
+
+async function seedLeaderboard() {
+  for (const [label, user] of Object.entries(users)) {
+    if (!user) continue;
+    const { error } = await admin.from("leaderboard").insert({
+      user_id: user.id,
+      total_score: label === "a" ? 111 : 222,
+      xp: label === "a" ? 111 : 222,
+      month: 12,
+      year: 2026,
+      category: "XP",
+    });
+    if (error) {
+      throw new Error(`could not seed leaderboard for ${label}: ${describeError(error)}`);
+    }
+  }
 }
 
 async function readAsAdmin(table, userId) {
@@ -144,6 +162,15 @@ async function cleanup() {
     if (error && !MISSING_TABLE_CODES.includes(error.code)) {
       problems.push(`${table}: ${describeError(error)}`);
     }
+
+  }
+
+  const { error: leaderboardError } = await admin
+    .from("leaderboard")
+    .delete()
+    .in("user_id", ids);
+  if (leaderboardError && !MISSING_TABLE_CODES.includes(leaderboardError.code)) {
+    problems.push(`leaderboard: ${describeError(leaderboardError)}`);
   }
 
   for (const user of pending) {
@@ -210,6 +237,7 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
       users.b = await createTestUser("b");
       await seedRows(users.a, 11);
       await seedRows(users.b, 22);
+      await seedLeaderboard();
     } catch (error) {
       // Older Node versions skip after() when before() throws.
       await cleanup().catch((cleanupError) => console.error(cleanupError.message));
@@ -382,6 +410,43 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
         .upsert({ user_id: users.b.id, streak: 9999 }, { onConflict: "user_id" });
       assertRlsViolation(result, "upserting user b's dashboard");
       assert.deepEqual(await readAsAdmin("user_dashboards", users.b.id), [{ user_id: users.b.id, streak: 22 }]);
+    });
+  });
+
+  describe("leaderboard view", () => {
+    test("anonymous users can read public display names and scores", async () => {
+      const { data, error } = await anon
+        .from("leaderboard_view")
+        .select("user_id, user_name, score")
+        .order("score", { ascending: false });
+
+      assert.equal(error, null, describeError(error));
+      assert.ok(data.length >= 2, "expected seeded leaderboard rows");
+      assert.ok(data.every((row) => typeof row.user_name === "string"));
+      assert.ok(data.every((row) => !row.user_name.includes("@")), "view must not expose account email addresses");
+    });
+
+    test("authenticated users receive public names but not account emails", async () => {
+      const { data, error } = await users.a.client
+        .from("leaderboard_view")
+        .select("user_id, user_name, score");
+
+      assert.equal(error, null, describeError(error));
+      assert.ok(data.some((row) => row.user_id === users.a.id));
+      assert.ok(data.every((row) => typeof row.user_name === "string"));
+      assert.ok(data.every((row) => !row.user_name.includes("@")));
+
+      const emailColumn = await users.a.client
+        .from("leaderboard_view")
+        .select("email");
+      assert.ok(emailColumn.error, "leaderboard_view must not expose an email column");
+    });
+
+    test("the leaderboard view is read-only for browser roles", async () => {
+      const insert = await users.a.client
+        .from("leaderboard_view")
+        .insert({ user_id: users.a.id, score: 9999 });
+      assertRlsViolation(insert, "inserting through leaderboard_view");
     });
   });
 
