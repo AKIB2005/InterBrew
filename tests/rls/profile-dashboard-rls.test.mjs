@@ -173,6 +173,14 @@ async function cleanup() {
     problems.push(`leaderboard: ${describeError(leaderboardError)}`);
   }
 
+  const { error: performanceError } = await admin
+    .from("performance_results")
+    .delete()
+    .in("user_id", ids);
+  if (performanceError && !MISSING_TABLE_CODES.includes(performanceError.code)) {
+    problems.push(`performance_results: ${describeError(performanceError)}`);
+  }
+
   for (const user of pending) {
     const { error } = await admin.auth.admin.deleteUser(user.id);
     if (error) {
@@ -447,6 +455,62 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
         .from("leaderboard_view")
         .insert({ user_id: users.a.id, score: 9999 });
       assertRlsViolation(insert, "inserting through leaderboard_view");
+    });
+  });
+
+  describe("performance analytics", () => {
+    test("a user can insert and read only their own performance results", async () => {
+      const insert = await users.a.client
+        .from("performance_results")
+        .insert({
+          user_id: users.a.id,
+          category: "Scenario",
+          result_type: "scenario",
+          accuracy: 75,
+          completion_percentage: 100,
+          recorded_at: new Date().toISOString(),
+        })
+        .select("id, user_id, category")
+        .single();
+      assert.equal(insert.error, null, describeError(insert.error));
+      assert.deepEqual(insert.data, {
+        id: insert.data.id,
+        user_id: users.a.id,
+        category: "Scenario",
+      });
+
+      const own = await users.a.client
+        .from("performance_results")
+        .select("user_id")
+        .eq("user_id", users.a.id);
+      assert.equal(own.error, null, describeError(own.error));
+      assert.ok(own.data.every((row) => row.user_id === users.a.id));
+
+      const other = await users.a.client
+        .from("performance_results")
+        .select("user_id")
+        .eq("user_id", users.b.id);
+      assert.equal(other.error, null, describeError(other.error));
+      assert.deepEqual(other.data, []);
+    });
+
+    test("a user cannot insert a performance result for another user", async () => {
+      const result = await users.a.client
+        .from("performance_results")
+        .insert({
+          user_id: users.b.id,
+          category: "Interview",
+          result_type: "interview",
+          accuracy: 80,
+        });
+      assertRlsViolation(result, "inserting another user's performance result");
+    });
+
+    test("anonymous performance reads are rejected or return no rows", async () => {
+      assertNoRowsOrRejected(
+        await anon.from("performance_results").select("user_id"),
+        "anonymous performance results read",
+      );
     });
   });
 

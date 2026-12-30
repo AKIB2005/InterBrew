@@ -63,6 +63,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to save score' }, { status: 500 });
     }
 
+    await authenticated.supabase
+      .from('performance_results')
+      .insert({
+        user_id: authenticated.user.id,
+        category: 'Challenge',
+        result_type: 'challenge',
+        accuracy,
+        completion_percentage: 100,
+        xp_earned: score,
+        recorded_at: new Date().toISOString(),
+      });
+
     return NextResponse.json({
       success: true,
       record_id: data.id,
