@@ -26,6 +26,10 @@ export default function LessonView({ module, onBack, onComplete }) {
   const [selectedAnswer, setSelectedAnswer] = useState(null);
   const [answered, setAnswered] = useState(false);
   const [quizAnswers, setQuizAnswers] = useState({}); // track answers for all quiz questions { quizIndex: { selected, correct } }
+  const [hintCount, setHintCount] = useState(0);
+  const quizStartedAtRef = useRef(0);
+  const hintsUsedRef = useRef(0);
+  const retryCountRef = useRef(0);
 
   // Interview state
   const [interviewMessages, setInterviewMessages] = useState([]);
@@ -157,6 +161,12 @@ export default function LessonView({ module, onBack, onComplete }) {
   const activeQuiz = hasQuiz ? quizQuestions[currentQuiz] : null;
   const isLastQuizQuestion = currentQuiz === quizQuestions.length - 1;
 
+  useEffect(() => {
+    quizStartedAtRef.current = Date.now();
+    hintsUsedRef.current = 0;
+    retryCountRef.current = 0;
+  }, [currentQuiz, activeQuiz?.id]);
+
   const handleNext = async () => {
     const stepType = getStepType();
 
@@ -164,6 +174,9 @@ export default function LessonView({ module, onBack, onComplete }) {
       setCurrentQuiz(currentQuiz + 1);
       setSelectedAnswer(null);
       setAnswered(false);
+      setHintCount(0);
+      hintsUsedRef.current = 0;
+      retryCountRef.current = 0;
       return;
     }
 
@@ -258,13 +271,41 @@ export default function LessonView({ module, onBack, onComplete }) {
     if (answered) return;
     setSelectedAnswer(option);
     setAnswered(true);
+    const correct = option === activeQuiz?.correct_answer;
+    if (!correct) retryCountRef.current += 1;
     setQuizAnswers((prev) => ({
       ...prev,
       [currentQuiz]: {
         selected: option,
-        correct: option === activeQuiz?.correct_answer,
+        correct,
       },
     }));
+    void (async () => {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const session = sessionData.session;
+        if (!session) return;
+        await fetch("/api/scenario-adaptive", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            category: String(module?.scenario_id || "general"),
+            scenarioId: module?.scenario_id ?? null,
+            moduleId: module?.id ?? null,
+            difficulty: "Medium",
+            correct,
+            responseTimeMs: Date.now() - quizStartedAtRef.current,
+            hintsUsed: hintsUsedRef.current,
+            retryCount: retryCountRef.current,
+          }),
+        });
+      } catch (error) {
+        console.warn("Could not save adaptive attempt:", error);
+      }
+    })();
   };
 
   const getStepType = () => {
@@ -1006,6 +1047,16 @@ export default function LessonView({ module, onBack, onComplete }) {
               </span>
             </div>
             <p className="text-sm text-gray-300 mb-6">{activeQuiz.question}</p>
+            <button
+              type="button"
+              onClick={() => {
+                hintsUsedRef.current += 1;
+                setHintCount(hintsUsedRef.current);
+              }}
+              className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300"
+            >
+              Hint ({hintCount})
+            </button>
             <div className="grid grid-cols-2 gap-3">
               {(Array.isArray(activeQuiz.options)
                 ? activeQuiz.options

@@ -196,6 +196,13 @@ async function cleanup() {
     problems.push(`study_plans: ${describeError(planError)}`);
   }
 
+  for (const table of ["scenario_attempts", "scenario_mastery", "scenario_adaptive_settings"]) {
+    const { error } = await admin.from(table).delete().in("user_id", ids);
+    if (error && !MISSING_TABLE_CODES.includes(error.code)) {
+      problems.push(`${table}: ${describeError(error)}`);
+    }
+  }
+
   for (const user of pending) {
     const { error } = await admin.auth.admin.deleteUser(user.id);
     if (error) {
@@ -644,6 +651,62 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
       assertNoRowsOrRejected(
         await anon.from("performance_results").select("user_id"),
         "anonymous performance results read",
+      );
+    });
+  });
+
+  describe("adaptive scenario state", () => {
+    test("a user can save settings and attempts only for themselves", async () => {
+      const settings = await users.a.client
+        .from("scenario_adaptive_settings")
+        .upsert({
+          user_id: users.a.id,
+          enabled: true,
+          fixed_level: "Medium",
+        })
+        .select("user_id,enabled,fixed_level")
+        .single();
+      assert.equal(settings.error, null, describeError(settings.error));
+
+      const attempt = await users.a.client
+        .from("scenario_attempts")
+        .insert({
+          user_id: users.a.id,
+          category: "1",
+          difficulty: "Medium",
+          correct: true,
+          response_time_ms: 8000,
+          hints_used: 0,
+          retry_count: 0,
+        })
+        .select("user_id,category,correct")
+        .single();
+      assert.equal(attempt.error, null, describeError(attempt.error));
+
+      const other = await users.a.client
+        .from("scenario_attempts")
+        .select("user_id")
+        .eq("user_id", users.b.id);
+      assert.equal(other.error, null, describeError(other.error));
+      assert.deepEqual(other.data, []);
+    });
+
+    test("a user cannot write another user's mastery", async () => {
+      const result = await users.a.client
+        .from("scenario_mastery")
+        .insert({
+          user_id: users.b.id,
+          category: "1",
+          mastery_level: 80,
+          difficulty: "Hard",
+        });
+      assertRlsViolation(result, "inserting another user's mastery");
+    });
+
+    test("anonymous adaptive reads are rejected or return no rows", async () => {
+      assertNoRowsOrRejected(
+        await anon.from("scenario_attempts").select("user_id"),
+        "anonymous scenario attempt read",
       );
     });
   });
