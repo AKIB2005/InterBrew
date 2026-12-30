@@ -13,12 +13,18 @@ ON public.leaderboard(category, year, month, total_score DESC);
 -- Drop old view if it exists
 DROP VIEW IF EXISTS public.leaderboard_view CASCADE;
 
--- Create new view with category support
-CREATE VIEW public.leaderboard_view AS
+-- Leaderboard visibility policy:
+-- 1. The leaderboard is public to browser roles (anon and authenticated).
+-- 2. Only aggregate ranking fields and public profile display names are exposed.
+-- 3. Account emails and private profile fields must never be selected here.
+-- 4. The view is read-only; leaderboard writes continue to use public.leaderboard.
+CREATE VIEW public.leaderboard_view
+WITH (security_invoker = false, security_barrier = true)
+AS
 SELECT
   l.id,
   l.user_id,
-  u.email as user_name,
+  COALESCE(NULLIF(BTRIM(p.full_name), ''), 'Anonymous Architect')::text AS user_name,
   'Independent'::text as company,
   l.category,
   l.total_score as score,
@@ -51,4 +57,8 @@ SELECT
   END as rank
 FROM
   public.leaderboard l
-  LEFT JOIN auth.users u ON u.id = l.user_id;
+  LEFT JOIN public.profiles p ON p.id = l.user_id;
+
+-- Public leaderboard reads are intentional. Keep the view write-inaccessible.
+REVOKE ALL ON TABLE public.leaderboard_view FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.leaderboard_view TO anon, authenticated;

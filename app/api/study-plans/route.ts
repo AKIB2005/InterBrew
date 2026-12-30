@@ -64,6 +64,10 @@ export async function POST(req: NextRequest) {
     admin.from("user_ai_reports").select("score, created_at").eq("user_id", userId).order("created_at", { ascending: false }).limit(5),
   ]);
 
+  if ([dashboard, profile, collectionProgress, scenarioProgress, interviewReports].some((result) => result.error)) {
+    return NextResponse.json({ error: "Could not load learner progress" }, { status: 500 });
+  }
+
   const collectionCompleted = collectionProgress.data?.filter((row) => row.completed).length ?? 0;
   const scenarioCompleted = scenarioProgress.data?.filter((row) => row.completed).length ?? 0;
   const interviewCompleted = profile.data?.interviews_taken ?? 0;
@@ -91,17 +95,13 @@ export async function POST(req: NextRequest) {
     scenarioResults: scenarioProgress.data ?? [],
   });
 
-  const { data: oldPlans } = await admin
+  const { data: oldPlans, error: oldPlansError } = await admin
     .from("study_plans")
     .select("id")
     .eq("user_id", userId)
     .eq("status", "active");
-  if (oldPlans?.length) {
-    await admin
-      .from("study_plans")
-      .delete()
-      .in("id", oldPlans.map((plan) => plan.id))
-      .eq("user_id", userId);
+  if (oldPlansError) {
+    return NextResponse.json({ error: "Could not load the current study plan" }, { status: 500 });
   }
 
   const { data: plan, error: planError } = await admin
@@ -124,8 +124,34 @@ export async function POST(req: NextRequest) {
     .select("*")
     .order("day_number", { ascending: true });
   if (taskError) {
-    await admin.from("study_plans").delete().eq("id", plan.id).eq("user_id", userId);
+    const { error: cleanupError } = await admin
+      .from("study_plans")
+      .delete()
+      .eq("id", plan.id)
+      .eq("user_id", userId);
+    if (cleanupError) {
+      console.error("Could not remove incomplete study plan:", cleanupError.message);
+    }
     return NextResponse.json({ error: "Could not save study plan tasks" }, { status: 500 });
+  }
+
+  if (oldPlans?.length) {
+    const { error: deleteError } = await admin
+      .from("study_plans")
+      .delete()
+      .in("id", oldPlans.map((oldPlan) => oldPlan.id))
+      .eq("user_id", userId);
+    if (deleteError) {
+      const { error: cleanupError } = await admin
+        .from("study_plans")
+        .delete()
+        .eq("id", plan.id)
+        .eq("user_id", userId);
+      if (cleanupError) {
+        console.error("Could not remove replacement study plan:", cleanupError.message);
+      }
+      return NextResponse.json({ error: "Could not replace the current study plan" }, { status: 500 });
+    }
   }
 
   return NextResponse.json({ plan, tasks: tasks ?? [] }, { status: 201 });
@@ -164,7 +190,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Task not found" }, { status: 404 });
   }
   if (body.status === "completed") {
-    const { data: nextTask } = await admin
+    const { data: nextTask, error: nextTaskError } = await admin
       .from("study_plan_tasks")
       .select("*")
       .eq("plan_id", task.plan_id)
@@ -173,12 +199,18 @@ export async function PATCH(req: NextRequest) {
       .order("day_number", { ascending: true })
       .limit(1)
       .maybeSingle();
+    if (nextTaskError) {
+      return NextResponse.json({ error: "Could not load the next study task" }, { status: 500 });
+    }
     if (nextTask) {
-      await admin
+      const { error: activationError } = await admin
         .from("study_plan_tasks")
         .update({ status: "active", updated_at: new Date().toISOString() })
         .eq("id", nextTask.id)
         .eq("user_id", authenticated.user.id);
+      if (activationError) {
+        return NextResponse.json({ error: "Could not activate the next study task" }, { status: 500 });
+      }
     }
   }
   return NextResponse.json({ task });

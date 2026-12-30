@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS public.study_plans (
 
 CREATE TABLE IF NOT EXISTS public.study_plan_tasks (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  plan_id uuid NOT NULL REFERENCES public.study_plans(id) ON DELETE CASCADE,
+  plan_id uuid NOT NULL,
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   day_number integer NOT NULL CHECK (day_number >= 1),
   title text NOT NULL,
@@ -27,6 +27,26 @@ CREATE TABLE IF NOT EXISTS public.study_plan_tasks (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_study_plans_id_user_id
+  ON public.study_plans(id, user_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'study_plan_tasks_plan_user_fkey'
+      AND conrelid = 'public.study_plan_tasks'::regclass
+  ) THEN
+    ALTER TABLE public.study_plan_tasks
+      ADD CONSTRAINT study_plan_tasks_plan_user_fkey
+      FOREIGN KEY (plan_id, user_id)
+      REFERENCES public.study_plans(id, user_id)
+      ON DELETE CASCADE;
+  END IF;
+END;
+$$;
 
 CREATE INDEX IF NOT EXISTS idx_study_plans_user_created
   ON public.study_plans(user_id, created_at DESC);

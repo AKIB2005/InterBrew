@@ -115,6 +115,24 @@ async function seedRows(user, counterValue) {
       throw new Error(`could not seed ${table} for ${user.label}: ${describeError(error)} (${tableHint(table)})`);
     }
   }
+
+}
+
+async function seedLeaderboard() {
+  for (const [label, user] of Object.entries(users)) {
+    if (!user) continue;
+    const { error } = await admin.from("leaderboard").insert({
+      user_id: user.id,
+      total_score: label === "a" ? 111 : 222,
+      xp: label === "a" ? 111 : 222,
+      month: 12,
+      year: 2026,
+      category: "XP",
+    });
+    if (error) {
+      throw new Error(`could not seed leaderboard for ${label}: ${describeError(error)}`);
+    }
+  }
 }
 
 async function readAsAdmin(table, userId) {
@@ -234,6 +252,7 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
       users.b = await createTestUser("b");
       await seedRows(users.a, 11);
       await seedRows(users.b, 22);
+      await seedLeaderboard();
     } catch (error) {
       // Older Node versions skip after() when before() throws.
       await cleanup().catch((cleanupError) => console.error(cleanupError.message));
@@ -465,8 +484,8 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
       assert.deepEqual(readResult.data, []);
     });
 
-    test("a user cannot update or insert another user's task", async () => {
-      const { data: bPlans } = await admin
+    test("a user cannot update another user's task or attach a task to their plan", async () => {
+      const { data: bPlan, error: planError } = await admin
         .from("study_plans")
         .insert({
           user_id: users.b.id,
@@ -475,11 +494,35 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
         })
         .select("id")
         .single();
+      assert.equal(planError, null, describeError(planError));
+
+      const { data: bTask, error: taskError } = await admin
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: bPlan.id,
+          user_id: users.b.id,
+          day_number: 1,
+          title: "User B task",
+          task_type: "challenge",
+          action_path: "/challenges",
+          estimated_minutes: 30,
+        })
+        .select("id")
+        .single();
+      assert.equal(taskError, null, describeError(taskError));
 
       const updateResult = await users.a.client
         .from("study_plan_tasks")
+        .update({ title: "Modified by user A" })
+        .eq("id", bTask.id)
+        .select("id");
+      assert.equal(updateResult.error, null, describeError(updateResult.error));
+      assert.deepEqual(updateResult.data, []);
+
+      const insertResult = await users.a.client
+        .from("study_plan_tasks")
         .insert({
-          plan_id: bPlans.id,
+          plan_id: bPlan.id,
           user_id: users.b.id,
           day_number: 1,
           title: "Unauthorized task",
@@ -487,7 +530,57 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
           action_path: "/challenges",
           estimated_minutes: 30,
         });
-      assertRlsViolation(updateResult, "inserting another user's study task");
+      assertRlsViolation(insertResult, "inserting another user's study task");
+
+      const mismatchedPlanResult = await users.a.client
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: bPlan.id,
+          user_id: users.a.id,
+          day_number: 1,
+          title: "Task attached to another user's plan",
+          task_type: "challenge",
+          action_path: "/challenges",
+          estimated_minutes: 30,
+        });
+      assert.equal(mismatchedPlanResult.error?.code, "23503");
+    });
+  });
+
+  describe("leaderboard view", () => {
+    test("anonymous users can read public display names and scores", async () => {
+      const { data, error } = await anon
+        .from("leaderboard_view")
+        .select("user_id, user_name, score")
+        .order("score", { ascending: false });
+
+      assert.equal(error, null, describeError(error));
+      assert.ok(data.length >= 2, "expected seeded leaderboard rows");
+      assert.ok(data.every((row) => typeof row.user_name === "string"));
+      assert.ok(data.every((row) => !row.user_name.includes("@")), "view must not expose account email addresses");
+    });
+
+    test("authenticated users receive public names but not account emails", async () => {
+      const { data, error } = await users.a.client
+        .from("leaderboard_view")
+        .select("user_id, user_name, score");
+
+      assert.equal(error, null, describeError(error));
+      assert.ok(data.some((row) => row.user_id === users.a.id));
+      assert.ok(data.every((row) => typeof row.user_name === "string"));
+      assert.ok(data.every((row) => !row.user_name.includes("@")));
+
+      const emailColumn = await users.a.client
+        .from("leaderboard_view")
+        .select("email");
+      assert.ok(emailColumn.error, "leaderboard_view must not expose an email column");
+    });
+
+    test("the leaderboard view is read-only for browser roles", async () => {
+      const insert = await users.a.client
+        .from("leaderboard_view")
+        .insert({ user_id: users.a.id, score: 9999 });
+      assertRlsViolation(insert, "inserting through leaderboard_view");
     });
   });
 
