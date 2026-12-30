@@ -36,12 +36,15 @@ export async function GET(req: NextRequest) {
 
   const derivedPersonal: Array<Record<string, unknown>> = [...(personal ?? [])];
 
-  const { data: reports } = await admin
+  const { data: reports, error: reportsError } = await admin
     .from("user_ai_reports")
     .select("score,daily_xp,created_at")
     .eq("user_id", authenticated.user.id)
     .gte("created_at", cutoff.toISOString())
     .order("created_at", { ascending: true });
+  if (reportsError) {
+    return NextResponse.json({ error: "Could not load interview performance data" }, { status: 500 });
+  }
   for (const report of reports ?? []) {
     derivedPersonal.push({
       category: "Interview",
@@ -54,12 +57,15 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const { data: scenarios } = await admin
+  const { data: scenarios, error: scenariosError } = await admin
     .from("user_module_progress")
     .select("completed,completed_at,updated_at")
     .eq("user_id", authenticated.user.id)
     .gte("updated_at", cutoff.toISOString())
     .order("updated_at", { ascending: true });
+  if (scenariosError) {
+    return NextResponse.json({ error: "Could not load scenario performance data" }, { status: 500 });
+  }
   for (const scenario of scenarios ?? []) {
     derivedPersonal.push({
       category: "Scenario",
@@ -72,12 +78,15 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const { data: challenges } = await admin
+  const { data: challenges, error: challengesError } = await admin
     .from("leaderboard")
     .select("category,accuracy,xp,recorded_at")
     .eq("user_id", authenticated.user.id)
     .gte("recorded_at", cutoff.toISOString())
     .order("recorded_at", { ascending: true });
+  if (challengesError) {
+    return NextResponse.json({ error: "Could not load challenge performance data" }, { status: 500 });
+  }
   for (const challenge of challenges ?? []) {
     derivedPersonal.push({
       category: challenge.category === "XP" ? "XP" : "Challenge",
@@ -98,7 +107,7 @@ export async function GET(req: NextRequest) {
 
   const benchmarkQuery = admin
     .from("performance_results")
-    .select("readiness_score,accuracy,completion_percentage")
+    .select("user_id,readiness_score,accuracy,completion_percentage")
     .gte("recorded_at", cutoff.toISOString());
   if (category !== "All") benchmarkQuery.eq("category", category);
   const { data: benchmarkRows, error: benchmarkError } = await benchmarkQuery;

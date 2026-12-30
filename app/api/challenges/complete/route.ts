@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to save score' }, { status: 500 });
     }
 
-    await authenticated.supabase
+    const { error: analyticsError } = await authenticated.supabase
       .from('performance_results')
       .insert({
         user_id: authenticated.user.id,
@@ -74,10 +74,14 @@ export async function POST(request: NextRequest) {
         xp_earned: score,
         recorded_at: new Date().toISOString(),
       });
+    if (analyticsError) {
+      console.error('Challenge performance analytics insert error:', analyticsError);
+    }
 
     return NextResponse.json({
       success: true,
       record_id: data.id,
+      analytics_recorded: !analyticsError,
       message: `+${score} XP recorded`
     });
   } catch (err) {

@@ -33,9 +33,17 @@ test("aggregation produces one point per date", () => {
   }]);
 });
 
-test("benchmarks are withheld until five aggregate rows exist", () => {
-  assert.equal(computeBenchmark([{ readiness_score: 50 }], "readiness_score"), null);
-  const rows = [50, 60, 70, 80, 90].map((readiness_score) => ({ readiness_score }));
+test("benchmarks are withheld until five distinct users contribute", () => {
+  assert.equal(computeBenchmark([{ user_id: "a", readiness_score: 50 }], "readiness_score"), null);
+  const repeatedUserRows = Array.from({ length: 5 }, () => ({
+    user_id: "a",
+    readiness_score: 70,
+  }));
+  assert.equal(computeBenchmark(repeatedUserRows, "readiness_score"), null);
+  const rows = [50, 60, 70, 80, 90].map((readiness_score, index) => ({
+    user_id: `user-${index}`,
+    readiness_score,
+  }));
   assert.equal(computeBenchmark(rows, "readiness_score"), 70);
 });
 

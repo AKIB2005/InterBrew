@@ -162,7 +162,6 @@ async function cleanup() {
     if (error && !MISSING_TABLE_CODES.includes(error.code)) {
       problems.push(`${table}: ${describeError(error)}`);
     }
-
   }
 
   const { error: leaderboardError } = await admin
@@ -179,6 +178,22 @@ async function cleanup() {
     .in("user_id", ids);
   if (performanceError && !MISSING_TABLE_CODES.includes(performanceError.code)) {
     problems.push(`performance_results: ${describeError(performanceError)}`);
+  }
+
+  const { error: taskError } = await admin
+    .from("study_plan_tasks")
+    .delete()
+    .in("user_id", ids);
+  if (taskError && !MISSING_TABLE_CODES.includes(taskError.code)) {
+    problems.push(`study_plan_tasks: ${describeError(taskError)}`);
+  }
+
+  const { error: planError } = await admin
+    .from("study_plans")
+    .delete()
+    .in("user_id", ids);
+  if (planError && !MISSING_TABLE_CODES.includes(planError.code)) {
+    problems.push(`study_plans: ${describeError(planError)}`);
   }
 
   for (const user of pending) {
@@ -418,6 +433,125 @@ describe("profile and dashboard RLS", { skip: skipReason, timeout: 120_000 }, ()
         .upsert({ user_id: users.b.id, streak: 9999 }, { onConflict: "user_id" });
       assertRlsViolation(result, "upserting user b's dashboard");
       assert.deepEqual(await readAsAdmin("user_dashboards", users.b.id), [{ user_id: users.b.id, streak: 22 }]);
+    });
+  });
+
+  describe("study plans", () => {
+    test("a user can create and read their own plan and tasks", async () => {
+      const planResult = await users.a.client
+        .from("study_plans")
+        .insert({
+          user_id: users.a.id,
+          duration_days: 7,
+          focus_area: "Balanced",
+        })
+        .select("id")
+        .single();
+      assert.equal(planResult.error, null, describeError(planResult.error));
+
+      const taskResult = await users.a.client
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: planResult.data.id,
+          user_id: users.a.id,
+          day_number: 1,
+          title: "Study a weak topic",
+          task_type: "lesson",
+          action_path: "/collections",
+          estimated_minutes: 30,
+          status: "active",
+        })
+        .select("id, status");
+      assert.equal(taskResult.error, null, describeError(taskResult.error));
+      assert.equal(taskResult.data.length, 1);
+
+      const readResult = await users.a.client
+        .from("study_plans")
+        .select("id")
+        .eq("id", planResult.data.id);
+      assert.equal(readResult.error, null, describeError(readResult.error));
+      assert.equal(readResult.data.length, 1);
+    });
+
+    test("a user cannot create or read another user's plan", async () => {
+      const planResult = await users.a.client
+        .from("study_plans")
+        .insert({
+          user_id: users.b.id,
+          duration_days: 7,
+          focus_area: "Scenarios",
+        })
+        .select("id");
+      assertRlsViolation(planResult, "creating another user's study plan");
+
+      const readResult = await users.a.client
+        .from("study_plans")
+        .select("id")
+        .eq("user_id", users.b.id);
+      assert.equal(readResult.error, null, describeError(readResult.error));
+      assert.deepEqual(readResult.data, []);
+    });
+
+    test("a user cannot update another user's task or attach a task to their plan", async () => {
+      const { data: bPlan, error: planError } = await admin
+        .from("study_plans")
+        .insert({
+          user_id: users.b.id,
+          duration_days: 3,
+          focus_area: "Challenges",
+        })
+        .select("id")
+        .single();
+      assert.equal(planError, null, describeError(planError));
+
+      const { data: bTask, error: taskError } = await admin
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: bPlan.id,
+          user_id: users.b.id,
+          day_number: 1,
+          title: "User B task",
+          task_type: "challenge",
+          action_path: "/challenges",
+          estimated_minutes: 30,
+        })
+        .select("id")
+        .single();
+      assert.equal(taskError, null, describeError(taskError));
+
+      const updateResult = await users.a.client
+        .from("study_plan_tasks")
+        .update({ title: "Modified by user A" })
+        .eq("id", bTask.id)
+        .select("id");
+      assert.equal(updateResult.error, null, describeError(updateResult.error));
+      assert.deepEqual(updateResult.data, []);
+
+      const insertResult = await users.a.client
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: bPlan.id,
+          user_id: users.b.id,
+          day_number: 1,
+          title: "Unauthorized task",
+          task_type: "challenge",
+          action_path: "/challenges",
+          estimated_minutes: 30,
+        });
+      assertRlsViolation(insertResult, "inserting another user's study task");
+
+      const mismatchedPlanResult = await users.a.client
+        .from("study_plan_tasks")
+        .insert({
+          plan_id: bPlan.id,
+          user_id: users.a.id,
+          day_number: 1,
+          title: "Task attached to another user's plan",
+          task_type: "challenge",
+          action_path: "/challenges",
+          estimated_minutes: 30,
+        });
+      assert.equal(mismatchedPlanResult.error?.code, "23503");
     });
   });
 
