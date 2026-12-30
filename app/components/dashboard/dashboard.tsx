@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { supabase } from "../../../lib/supabaseClient";
 import { calculateReadinessScore } from "../../../lib/readinessScore";
 import { generateAIReport } from "../../../lib/aiReportGenerator";
+import StudyPlan from "./StudyPlan";
 
 function Calendar() {
   const today = new Date();
@@ -1235,6 +1236,10 @@ export default function Dashboard() {
             </>
           )}
         </div>
+      </div>
+
+      <div className="mt-4">
+        <StudyPlan />
       </div>
 
       {/* Progress & Calendar Section */}
